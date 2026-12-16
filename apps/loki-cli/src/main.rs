@@ -6,10 +6,13 @@
 //!   loki voice run | say | listen | bench | approve | doctor
 //!   loki task demo | resume | list | show | cancel | resolve
 //!   loki trace list | view | replay [id|last]
+//!   loki memory list | add | find | edit | forget
+//!   loki skill list | show | delete
 //!   loki sim outbox
 //!   loki config init | show | path
 
 mod live;
+mod mind;
 mod tasks;
 mod voice;
 
@@ -65,6 +68,16 @@ enum Cmd {
     Task {
         #[command(subcommand)]
         cmd: tasks::TaskCmd,
+    },
+    /// What Loki remembers: list, add, find, edit, forget.
+    Memory {
+        #[command(subcommand)]
+        cmd: mind::MemoryCmd,
+    },
+    /// Skills you've taught: list, show, delete.
+    Skill {
+        #[command(subcommand)]
+        cmd: mind::SkillCmd,
     },
     /// Inspect the simulated world.
     Sim {
@@ -141,6 +154,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Trace { cmd: TraceCmd::Replay { id } } => tasks::replay(&id).await,
         Cmd::Run(args) => live::run(args).await,
+        Cmd::Memory { cmd } => mind::memory_cmd(cmd),
+        Cmd::Skill { cmd } => mind::skill_cmd(cmd),
         Cmd::Voice { cmd } => voice::run(cmd).await,
         Cmd::Task { cmd } => tasks::run(cmd).await,
         Cmd::Sim { cmd } => tasks::sim(cmd),

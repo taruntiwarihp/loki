@@ -20,8 +20,9 @@ What makes it different:
   question to the start of the answer on an RTX 3050 laptop, and about 1.5 s
   on CPU only.
 
-It's early: phases 0–5 of 10 are done. It can open apps, type, click and
-read the screen, and it asks before anything risky. The roadmap is below and the full
+It's early: phases 0–6 of 10 are done. It can open apps, type, click and
+read the screen, remembers what you tell it, learns routines you teach it,
+and asks before anything risky. The roadmap is below and the full
 plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ---
@@ -33,6 +34,7 @@ plan is in [docs/PLAN.md](docs/PLAN.md).
 - [Voice](#voice)
 - [Hands](#hands)
 - [The orb](#the-orb)
+- [Memory and skills](#memory-and-skills)
 - [Safety model](#safety-model)
 - [Architecture](#architecture)
 - [Crates](#crates)
@@ -52,9 +54,10 @@ plan is in [docs/PLAN.md](docs/PLAN.md).
 | 3 | Eyes + hands: UI Automation, OCR, keyboard/mouse, all as verified capabilities | ✅ |
 | 4 | Brain loop: command grammar, LLM planner, honest spoken reports, one repair try | ✅ |
 | 5 | Loki Orb: transparent always-on-top overlay, approval panel, Stop | ✅ |
-| 6 | Memory + skills | 🔨 next |
+| 6 | Memory + skills: sourced memories with verified deletion, teach-once skills | ✅ |
+| 7 | Power tools: browser, MCP, skill importer, scheduler | 🔨 next |
 
-86 tests pass, including real process-kill tests: a crash mid-task never
+99 tests pass, including real process-kill tests: a crash mid-task never
 repeats a side effect.
 
 ## Quick start
@@ -168,6 +171,52 @@ The optional panel (`--panel`) is a local web page served on
 `127.0.0.1:7878`, protected by a random per-run token. It shows the approval
 card, the steps as they run, a command box and a Stop button (Esc).
 
+## Memory and skills
+
+**Memory** is a set of small facts in layers, not a chat log:
+
+| Layer | Example | Notes |
+|---|---|---|
+| entity | "Ravi is my manager" | Saying something new about Ravi updates it instead of duplicating it |
+| preference | "I prefer dark mode" | |
+| semantic | "The office wifi is called Asgard" | |
+| episodic | What Loki did for you | Expires after 30 days |
+
+Each item records where it came from (you said it, Loki saw it, or Loki
+guessed it), when it was last confirmed, and an optional expiry. Guesses
+are never spoken as facts. Passwords, one-time codes, card numbers and keys
+are refused outright.
+
+Forgetting asks first, then removes the item from the table, the search
+index, the recall cache and any raw trace files, and checks every one of
+them again before saying it's gone.
+
+```
+remember that Ravi is my manager      → "Got it. Ravi is your manager."
+who is Ravi / what do you know about Ravi
+what did you do today
+forget about Ravi                     → asks, then "Checked, it's gone everywhere."
+```
+
+**Skills** are routines you teach once:
+
+```
+learn a skill called standup note
+open notepad and type Standup: yesterday, today, blockers
+save the skill
+
+standup note                          → replays it
+standup note with Demo at 5 PM        → same steps, different text
+what skills do you know · delete the standup note skill
+```
+
+A replay makes no LLM calls. It runs through the same workflow as
+everything else, so each step is checked again and anything risky still
+asks.
+
+From the terminal: `loki memory list | add | find | edit | forget` and
+`loki skill list | show | delete`.
+
 ## Safety model
 
 | Rule | How |
@@ -208,7 +257,9 @@ card, the steps as they run, a command box and a Stop button (Esc).
 | `loki-brain` | Command grammar, LLM planner with registry validation, spoken judge, one repair try |
 | `loki-orb` | Local server for the panel: state, captions, task progress, approvals |
 | `loki-overlay` | The floating orb: software-rendered plexus in a layered, click-through window |
-| `apps/loki-cli` | The `loki` binary: `run · ask · voice · task · trace · sim · config` |
+| `loki-memory` | Layered memory with provenance and expiry; FTS search; verified deletion across every store |
+| `loki-skills` | Teach-once skills, replayed with no LLM; one text slot |
+| `apps/loki-cli` | The `loki` binary: `run · ask · voice · memory · skill · task · trace · sim · config` |
 
 The panel page lives in [`ui/loki-orb.html`](ui/loki-orb.html).
 
@@ -230,7 +281,7 @@ measured with `loki voice bench` on a Ryzen 7 4800H and an RTX 3050 Laptop
 | 3 ✅ | Eyes + Hands | "Open Notepad and type hello" works hands-free and is verified |
 | 4 ✅ | Brain loop | Direct commands plan instantly; results are reported honestly |
 | 5 ✅ | Loki Orb UI | The orb shows live states and Stop halts any task |
-| 6 | Memory + Skills | Deleting a memory removes it everywhere; learned skills replay with 0 LLM calls |
+| 6 ✅ | Memory + Skills | Deleting a memory removes it everywhere; learned skills replay with 0 LLM calls |
 | 7 | Power tools | Browser, MCP, research, scheduler, nano bots |
 | 8 | Voice ID + OpenRouter | Ignores the TV, works offline, model report |
 | 9 | Hardening + Ship | Prompt-injection tests, privacy audit, MSI installer |

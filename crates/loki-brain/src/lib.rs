@@ -20,12 +20,42 @@ use loki_llm::{ChatRequest, Delta, Message};
 use loki_registry::{Registry, ResultState};
 use loki_workflow::{Step, StepSpec, StepStatus};
 use serde_json::{json, Value};
+use loki_memory::MemoryStore;
+use loki_skills::SkillStore;
+use regex::Regex;
 use std::sync::Arc;
+
+/// "learn a skill called X", "save the skill", "cancel learning".
+pub fn parse_learn(text: &str) -> Option<Learn> {
+    let t = grammar::strip_politeness(text).to_lowercase();
+    let start = Regex::new(r"^(?:learn|teach you|record|start learning|start recording)\s+(?:a\s+)?(?:new\s+)?(?:skill|routine)\s+(?:called\s+|named\s+)?(.+)$|^learn this as\s+(.+)$").unwrap();
+    if let Some(m) = start.captures(&t) {
+        let n = m.get(1).or_else(|| m.get(2)).unwrap().as_str().trim();
+        return Some(Learn::Start(n.to_string()));
+    }
+    if Regex::new(r"^(?:(?:save|finish|done with|stop recording)(?:\s+(?:the|this|that))?\s+(?:skill|routine)|done learning|stop learning|that's the skill|save it as a skill)$").unwrap().is_match(&t) {
+        return Some(Learn::Save);
+    }
+    if Regex::new(r"^(?:cancel|discard|scrap)\s+(?:the\s+)?(?:learning|teaching|skill|recording)$").unwrap().is_match(&t) {
+        return Some(Learn::Cancel);
+    }
+    None
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     Grammar,
+    /// A skill you taught, replayed with no LLM call.
+    Skill(String),
     Llm,
+}
+
+/// Teaching a skill.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Learn {
+    Start(String),
+    Save,
+    Cancel,
 }
 
 #[derive(Debug, Clone)]
@@ -34,24 +64,61 @@ pub enum Planned {
     Steps { title: String, steps: Vec<StepSpec>, source: Source, say_first: Option<String> },
     /// Just say this.
     Reply(String),
+    /// Start, save or cancel teaching a skill.
+    Learn(Learn),
 }
 
 pub struct Brain {
     reg: Arc<Registry>,
     llm: LlmConfig,
     provider: Option<String>,
+    memory: Option<Arc<MemoryStore>>,
+    skills: Option<Arc<SkillStore>>,
+    /// LLM requests made (for "skills replay with 0 LLM calls").
+    pub llm_calls: std::sync::atomic::AtomicU64,
 }
 
 const OFFLINE: &str = "That one needs my language model, and it's offline right now. Direct commands still work, like: open Notepad and type hello.";
 
 impl Brain {
     pub fn new(reg: Arc<Registry>, llm: LlmConfig, provider: Option<String>) -> Self {
-        Self { reg, llm, provider }
+        Self { reg, llm, provider, memory: None, skills: None, llm_calls: Default::default() }
     }
 
+    pub fn with_memory(mut self, m: Arc<MemoryStore>) -> Self {
+        self.memory = Some(m);
+        self
+    }
+
+    pub fn with_skills(mut self, s: Arc<SkillStore>) -> Self {
+        self.skills = Some(s);
+        self
+    }
+
+    /// Order: teaching commands → your skills → direct commands →
+    /// "who is X" from memory → the LLM (with relevant memories).
     pub async fn plan(&self, text: &str) -> Planned {
+        if let Some(l) = parse_learn(text) {
+            return Planned::Learn(l);
+        }
+        if let Some(store) = &self.skills {
+            if let Ok(Some((skill, slot))) = store.find(&grammar::strip_politeness(text)) {
+                let steps = skill.instantiate(slot.as_deref());
+                return Planned::Steps { title: format!("skill: {}", skill.name), steps, source: Source::Skill(skill.name.clone()), say_first: None };
+            }
+        }
         if let Some(p) = grammar::parse(text) {
             return Planned::Steps { title: p.title, steps: p.steps, source: Source::Grammar, say_first: None };
+        }
+        if let Some(mem) = &self.memory {
+            let q = grammar::strip_politeness(text);
+            let who = Regex::new(r"(?i)^(?:who|what)(?: is|'s| are)\s+(.+)$").unwrap();
+            if let Some(m) = who.captures(&q) {
+                let topic = m[1].trim().to_string();
+                if mem.recall(&topic, 1, None).is_ok_and(|v| !v.is_empty()) {
+                    return Planned::Steps { title: q.clone(), steps: vec![StepSpec::new("memory.recall", json!({ "topic": topic }))], source: Source::Grammar, say_first: None };
+                }
+            }
         }
         match self.ask_planner(text, None).await {
             Ok(p) => p,
@@ -95,9 +162,28 @@ impl Brain {
         )
     }
 
+    /// Memories relevant to the request, labelled by where they came from.
+    fn memory_context(&self, text: &str) -> String {
+        let Some(mem) = &self.memory else { return String::new() };
+        let hits = mem.recall(text, 5, None).unwrap_or_default();
+        if hits.is_empty() {
+            return String::new();
+        }
+        let lines: Vec<String> = hits
+            .iter()
+            .filter(|m| m.layer != loki_memory::Layer::Episodic)
+            .map(|m| format!("- [{}] {}", if m.origin == loki_memory::Origin::Inferred { "guess, unconfirmed" } else { "user said" }, m.text))
+            .collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!("\nWhat the user has told you (use only if relevant; if it changes what you do, say so in \"say\"):\n{}", lines.join("\n"))
+    }
+
     async fn ask_planner(&self, text: &str, failures: Option<&str>) -> Result<Planned> {
         let provider = loki_llm::from_config(&self.llm, self.provider.as_deref())?;
-        let mut user = format!("Request: {text}");
+        self.llm_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut user = format!("Request: {text}{}", self.memory_context(text));
         if let Some(f) = failures {
             user.push_str(&format!("\nThe previous attempt failed:\n{f}\nPropose a corrected plan, or say why it can't be done."));
         }
@@ -206,6 +292,8 @@ pub fn report(steps: &[Step]) -> String {
         let summary = s.result_summary.clone().unwrap_or_default();
         match (s.status, s.result_state) {
             (StepStatus::Succeeded, Some(ResultState::Verified)) if s.capability.starts_with("screen.") => reads.push(spoken_read(&summary)),
+            // Memory and skill results are already written to be spoken.
+            (StepStatus::Succeeded, _) if s.capability.starts_with("memory.") || s.capability.starts_with("skill.") => reads.push(summary.clone()),
             (StepStatus::Succeeded, Some(ResultState::Verified)) | (StepStatus::Succeeded, Some(ResultState::HandedOff)) => done.push(phrase(s)),
             (StepStatus::Succeeded, _) => unconfirmed.push(phrase(s)),
             (StepStatus::Cancelled, _) => declined.push(phrase(s).replacen("launched", "launch", 1).replacen("closed", "close", 1).replacen("typed it", "type it", 1).replacen("pressed", "press", 1).replacen("clicked", "click", 1)),
@@ -310,6 +398,43 @@ mod tests {
         assert!(b.parse_plan("x", r#"{"steps":[{"capability":"shell.run","args":{"cmd":"format c:"}}]}"#).is_err(), "unknown capability");
         assert!(b.parse_plan("x", r#"{"steps":[{"capability":"app.open","args":{"app":"notepad","sneaky":1}}]}"#).is_err(), "unknown arg");
         assert!(matches!(b.parse_plan("x", r#"{"say":"It's sunny."}"#).unwrap(), Planned::Reply(s) if s == "It's sunny."));
+    }
+
+    #[test]
+    fn teaching_commands() {
+        assert_eq!(parse_learn("Hey Loki, learn a skill called standup note"), Some(Learn::Start("standup note".into())));
+        assert_eq!(parse_learn("learn this as morning setup"), Some(Learn::Start("morning setup".into())));
+        assert_eq!(parse_learn("save the skill"), Some(Learn::Save));
+        assert_eq!(parse_learn("done learning"), Some(Learn::Save));
+        assert_eq!(parse_learn("cancel learning"), Some(Learn::Cancel));
+        assert_eq!(parse_learn("open notepad"), None);
+    }
+
+    #[tokio::test]
+    async fn skills_replay_with_zero_llm_calls_and_memory_answers_who() {
+        let skills = Arc::new(SkillStore::open_in_memory().unwrap());
+        skills
+            .save("standup note", &[StepSpec::new("app.open", json!({"app": "notepad"})), StepSpec::new("keyboard.type", json!({"text": "Standup", "window": "Notepad"}))])
+            .unwrap();
+        let mem = Arc::new(MemoryStore::open_in_memory().unwrap());
+        mem.remember("Ravi is my manager", loki_memory::Origin::Said, None).unwrap();
+        let b = brain().with_skills(skills).with_memory(mem);
+
+        match b.plan("Hey Loki, run standup note with Demo at 5").await {
+            Planned::Steps { source: Source::Skill(n), steps, .. } => {
+                assert_eq!(n, "standup note");
+                assert_eq!(steps[1].args["text"], "Demo at 5");
+            }
+            other => panic!("expected skill, got {other:?}"),
+        }
+        match b.plan("who is Ravi").await {
+            Planned::Steps { steps, .. } => assert_eq!(steps[0].capability, "memory.recall"),
+            other => panic!("expected recall, got {other:?}"),
+        }
+        assert_eq!(b.llm_calls.load(std::sync::atomic::Ordering::SeqCst), 0, "no LLM involved");
+        // Someone it doesn't know goes to the planner.
+        let _ = b.plan("who is the president of france").await;
+        assert_eq!(b.llm_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

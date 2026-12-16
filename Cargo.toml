@@ -14,6 +14,8 @@ members = [
     "crates/loki-brain",
     "crates/loki-orb",
     "crates/loki-overlay",
+    "crates/loki-memory",
+    "crates/loki-skills",
     "apps/loki-cli",
 ]
 
@@ -37,6 +39,8 @@ loki-hands = { path = "crates/loki-hands" }
 loki-brain = { path = "crates/loki-brain" }
 loki-orb = { path = "crates/loki-orb" }
 loki-overlay = { path = "crates/loki-overlay" }
+loki-memory = { path = "crates/loki-memory" }
+loki-skills = { path = "crates/loki-skills" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
 cpal = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

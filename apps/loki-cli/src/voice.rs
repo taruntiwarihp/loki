@@ -179,7 +179,9 @@ fn instant_answer_at(text: &str, now: chrono::DateTime<chrono::Local>) -> Option
     let t: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '\'' { c } else { ' ' }).collect();
     let words: Vec<&str> = t.split_whitespace().filter(|w| !matches!(*w, "hey" | "loki" | "please" | "okay" | "ok")).collect();
     let has = |w: &str| words.contains(&w);
-    let asks = has("what") || has("what's") || has("whats") || has("tell") || words.len() <= 3;
+    // "what did you do today" is about Loki's day, not the date.
+    let about_actions = has("did") || has("do") || has("done") || has("doing") || has("happened");
+    let asks = (has("what") || has("what's") || has("whats") || has("tell") || words.len() <= 3) && !about_actions;
     if words.is_empty() {
         return None;
     }
@@ -433,6 +435,13 @@ mod tests {
         assert_eq!(instant_answer_at("Hey Loki, what's the time?", at()).unwrap(), "It's 3:07 PM.");
         assert_eq!(instant_answer_at("what's the date today", at()).unwrap(), "It's Wednesday, 16 December.");
         assert_eq!(instant_answer_at("stop", at()).unwrap(), "");
+    }
+
+    #[test]
+    fn questions_about_the_day_are_not_the_date() {
+        assert_eq!(instant_answer_at("what did you do today", at()), None);
+        assert_eq!(instant_answer_at("what have you done today", at()), None);
+        assert!(instant_answer_at("what day is it today", at()).is_some());
     }
 
     #[test]

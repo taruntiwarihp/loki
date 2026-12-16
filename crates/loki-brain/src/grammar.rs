@@ -96,10 +96,51 @@ fn loki_hands_title(app: &str) -> Option<String> {
     Some(t.into())
 }
 
+/// Memory and skill commands: always one clause ("remember that X and Y"
+/// is one fact, not two commands).
+fn parse_mind(cmd: &str) -> Option<StepSpec> {
+    let remember = re(r"(?i)^(?:remember|note|keep in mind|don't forget)\s+(?:that\s+)?(.+)$");
+    let recall_about = re(r"(?i)^(?:what do you (?:know|remember) about|what did i tell you about|tell me about what you know about)\s+(.+)$");
+    let recall_all = re(r"(?i)^(?:what do you (?:know|remember)(?: about me)?|what have i told you)$");
+    let episodes = re(r"(?i)^what (?:did|have) you (?:do|done)(?:\s+(?:today|earlier|recently|so far|for me))?$");
+    let skills = re(r"(?i)^(?:what skills do you (?:know|have)|(?:list|show)(?: me)?(?: my| your| the)? skills|which skills do you know)$");
+    let del_skill = re(r"(?i)^(?:delete|remove|forget)\s+(?:the\s+)?(?:skill\s+(?:called\s+)?(.+)|(.+?)\s+skill)$");
+    let forget = re(r"(?i)^forget\s+(?:about\s+|that\s+)?(.+)$");
+    let c = cmd.trim();
+    if let Some(m) = del_skill.captures(c) {
+        let n = m.get(1).or_else(|| m.get(2)).unwrap().as_str().trim();
+        return Some(StepSpec::new("skill.delete", json!({ "name": n })));
+    }
+    if skills.is_match(c) {
+        return Some(StepSpec::new("skill.list", json!({})));
+    }
+    if let Some(m) = remember.captures(c) {
+        return Some(StepSpec::new("memory.remember", json!({ "text": m[1].trim() })));
+    }
+    if episodes.is_match(c) {
+        return Some(StepSpec::new("memory.recall", json!({ "layer": "episodic" })));
+    }
+    if let Some(m) = recall_about.captures(c) {
+        return Some(StepSpec::new("memory.recall", json!({ "topic": m[1].trim() })));
+    }
+    if recall_all.is_match(c) {
+        return Some(StepSpec::new("memory.recall", json!({})));
+    }
+    if let Some(m) = forget.captures(c) {
+        let t = m[1].trim();
+        let t = if matches!(t.to_lowercase().as_str(), "everything" | "it all" | "all of it" | "everything you know") { "everything" } else { t };
+        return Some(StepSpec::new("memory.forget", json!({ "topic": t })));
+    }
+    None
+}
+
 pub fn parse(input: &str) -> Option<Parsed> {
     let cmd = strip_politeness(input);
     if cmd.is_empty() {
         return None;
+    }
+    if let Some(step) = parse_mind(&cmd) {
+        return Some(Parsed { title: cmd, steps: vec![step] });
     }
     let open = re(r"(?i)^(?:open|launch|start|run)\s+(?:up\s+)?(?:the\s+)?(.+?)(?:\s+app)?$");
     let type_in = re(r"(?i)^(?:type|write)\s+(.+?)\s+(?:in|into|on)\s+(?:the\s+)?([a-z ]+?)$");
@@ -220,6 +261,20 @@ mod tests {
         let p = parse("open notepad and then switch to chrome").unwrap();
         assert_eq!(caps(&p)[1], ("window.focus".into(), json!({ "title": "Chrome" })));
         assert_eq!(caps(&parse("type hi in notepad").unwrap())[0], ("keyboard.type".into(), json!({ "text": "Hi", "window": "Notepad" })));
+    }
+
+    #[test]
+    fn memory_and_skill_commands() {
+        let one = |s: &str| caps(&parse(s).unwrap()).remove(0);
+        assert_eq!(one("hey loki remember that Ravi is my manager and he likes tea"), ("memory.remember".into(), json!({ "text": "Ravi is my manager and he likes tea" })));
+        assert_eq!(one("what do you know about Ravi?"), ("memory.recall".into(), json!({ "topic": "Ravi" })));
+        assert_eq!(one("what do you remember"), ("memory.recall".into(), json!({})));
+        assert_eq!(one("what did you do today"), ("memory.recall".into(), json!({ "layer": "episodic" })));
+        assert_eq!(one("forget about ravi"), ("memory.forget".into(), json!({ "topic": "ravi" })));
+        assert_eq!(one("forget everything"), ("memory.forget".into(), json!({ "topic": "everything" })));
+        assert_eq!(one("what skills do you know"), ("skill.list".into(), json!({})));
+        assert_eq!(one("delete the standup note skill"), ("skill.delete".into(), json!({ "name": "standup note" })));
+        assert_eq!(one("forget skill called standup note"), ("skill.delete".into(), json!({ "name": "standup note" })));
     }
 
     #[test]

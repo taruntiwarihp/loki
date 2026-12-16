@@ -11,7 +11,9 @@
 use crate::voice;
 use anyhow::Result;
 use async_trait::async_trait;
-use loki_brain::{Brain, Planned, Source};
+use loki_brain::{Brain, Learn, Planned, Source};
+use loki_memory::MemoryStore;
+use loki_skills::SkillStore;
 use loki_core::Config;
 use loki_ears::{EarCmd, EarEvent, Ears, EarsConfig, Models};
 use loki_kernel::{parse_answer, Answer, ApprovalRequest};
@@ -115,6 +117,10 @@ struct Live {
     cfg: Config,
     busy: AtomicBool,
     running: Mutex<Option<String>>,
+    memory: Arc<MemoryStore>,
+    skills: Arc<SkillStore>,
+    /// Teaching a skill: its name and the steps done so far.
+    learning: Mutex<Option<(String, Vec<loki_workflow::StepSpec>)>>,
 }
 
 impl Live {
@@ -173,6 +179,14 @@ impl Live {
                 let w = a("window");
                 if w.is_empty() { "Read the screen".into() } else { format!("Read {w}") }
             }
+            "memory.remember" => format!("Remember “{}”", a("text")),
+            "memory.recall" => {
+                let t = a("topic");
+                if a("layer") == "episodic" { "Look back at what I did".into() } else if t.is_empty() { "Recall what you told me".into() } else { format!("Recall {t}") }
+            }
+            "memory.forget" => format!("Forget {}", a("topic")),
+            "skill.list" => "List your skills".into(),
+            "skill.delete" => format!("Delete the {} skill", a("name")),
             other => other.to_string(),
         };
         if self.reg.get(&s.capability).is_some_and(|c| matches!(c.spec().risk, Risk::R3 | Risk::R4)) && s.status.is_open() {
@@ -280,10 +294,19 @@ async fn handle(live: Arc<Live>, text: String, source: &'static str) {
             live.say(&r, Tone::Soft);
             return;
         }
+        Planned::Learn(l) => {
+            teach(&live, l);
+            return;
+        }
         Planned::Steps { title, steps, source, say_first } => (title, steps, source, say_first),
     };
     if let Some(s) = say_first {
         live.say(&s, Tone::Hard);
+    }
+    if let Source::Skill(name) = &src {
+        eprintln!("   skill “{name}”: replaying {} steps, no LLM", steps.len());
+        let _ = live.skills.record_use(name);
+        live.orb.caption(&format!("Running your skill: {name}"));
     }
     let mut report = run_plan(&live, &title, steps, source, &rec).await;
     if let Some((tid, r)) = report.clone() {
@@ -297,7 +320,20 @@ async fn handle(live: Arc<Live>, text: String, source: &'static str) {
         }
     }
     match report {
-        Some((_, r)) => {
+        Some((tid, r)) => {
+            let steps = live.engine.steps(&tid).unwrap_or_default();
+            let acted = steps.iter().any(|s| loki_skills::keep_step(&s.capability));
+            if acted {
+                // Episodic memory: what Loki did, kept 30 days.
+                let outcome = if steps.iter().all(|s| s.status == StepStatus::Succeeded) { "done" } else { "not fully done" };
+                let _ = live.memory.log_episode(&format!("{title} ({outcome})"));
+                // Teaching: keep the steps that worked.
+                if let Some((_, taught)) = live.learning.lock().unwrap().as_mut() {
+                    for s in steps.iter().filter(|s| s.status == StepStatus::Succeeded && loki_skills::keep_step(&s.capability)) {
+                        taught.push(loki_workflow::StepSpec::new(&s.capability, s.args.clone()));
+                    }
+                }
+            }
             let tone = if r.starts_with("Done") { Tone::Hard } else { Tone::Soft };
             live.say(&r, tone);
         }
@@ -305,6 +341,37 @@ async fn handle(live: Arc<Live>, text: String, source: &'static str) {
             live.orb.state("error", Some("Something went wrong inside me."));
         }
     }
+}
+
+/// Start, save or cancel teaching a skill.
+fn teach(live: &Arc<Live>, cmd: Learn) {
+    let mut learning = live.learning.lock().unwrap();
+    let line = match cmd {
+        Learn::Start(name) => {
+            let name = loki_skills::clean_name(&name);
+            *learning = Some((name.clone(), vec![]));
+            format!("Okay, I'm watching. Do the steps, then say save the skill. This one is called {name}.")
+        }
+        Learn::Save => match learning.take() {
+            None => "I'm not learning anything right now. Say: learn a skill called, and a name.".into(),
+            Some((name, steps)) => match live.skills.save(&name, &steps) {
+                Ok(sk) => {
+                    let slot = if sk.slot().is_some() { format!(" Say {name} with, and some text, to type something else.") } else { String::new() };
+                    format!("Saved {name}, {} steps. Say {name} to run it.{slot}", sk.steps.len())
+                }
+                Err(e) => {
+                    *learning = Some((name, steps));
+                    format!("I couldn't save it: {e}.")
+                }
+            },
+        },
+        Learn::Cancel => match learning.take() {
+            Some((name, _)) => format!("Okay, forgot the {name} skill I was learning."),
+            None => "I wasn't learning anything.".into(),
+        },
+    };
+    drop(learning);
+    live.say(&line, Tone::Hard);
 }
 
 /// Create + run a task, streaming progress to the orb. Returns (task id, spoken report).
@@ -389,11 +456,15 @@ pub async fn run(args: RunArgs) -> Result<ExitCode> {
         Some(Arc::new(m))
     };
 
+    let memory = Arc::new(MemoryStore::open(&loki_core::loki_home().join("memory.db"), Some(Config::trace_dir()))?);
+    let skills = Arc::new(SkillStore::open(&loki_core::loki_home().join("skills.db"))?);
     let mut reg = Registry::new();
     loki_hands::register_all(&mut reg)?;
+    loki_memory::caps::register_all(&mut reg, memory.clone())?;
+    loki_skills::register_all(&mut reg, skills.clone())?;
     let reg = Arc::new(reg);
     let engine = Arc::new(Engine::open(&loki_core::loki_home().join("loki.db"), reg.clone())?);
-    let brain = Brain::new(reg.clone(), cfg.llm.clone(), args.provider.clone());
+    let brain = Brain::new(reg.clone(), cfg.llm.clone(), args.provider.clone()).with_memory(memory.clone()).with_skills(skills.clone());
 
     let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Input>();
     let answer_slot: Arc<Mutex<Option<oneshot::Sender<String>>>> = Default::default();
@@ -471,6 +542,9 @@ pub async fn run(args: RunArgs) -> Result<ExitCode> {
         cfg,
         busy: AtomicBool::new(false),
         running: Default::default(),
+        memory,
+        skills,
+        learning: Default::default(),
     });
 
     orb.state("idle", None);
