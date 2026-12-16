@@ -1,0 +1,13 @@
+[package]
+name = "loki-ears"
+description = "Loki ears: microphone, wake word (Hey Loki), VAD, streaming speech-to-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+cpal.workspace = true
+loki-core.workspace = true
+sherpa-onnx.workspace = true

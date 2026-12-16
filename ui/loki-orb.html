@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loki Orb</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --void: #03110f; --teal: #0b3d3a; --jade: #1fae7a; --emerald: #3dffa8;
+    --violet: #7b4bd6; --lilac: #c9a6ff; --core: #d8ff6a;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(ellipse at 50% 0%, #0a2622 0%, #050d10 55%, #020506 100%);
+    color: #cfe9df; overflow: hidden;
+  }
+  body.transparent { background: transparent; }
+  body.transparent #demo { display: none; }
+
+  #orb-wrap {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; pointer-events: none;
+  }
+  #orb { display: block; }
+  #label {
+    margin-top: -6px; font-size: 11px; letter-spacing: .32em; text-transform: uppercase;
+    color: var(--emerald); opacity: .75; text-shadow: 0 0 8px rgba(61,255,168,.6);
+  }
+  #caption {
+    margin-top: 6px; max-width: 520px; min-height: 20px; text-align: center; font-size: 14px;
+    color: #e6fff4; text-shadow: 0 0 10px rgba(31,174,122,.8);
+    opacity: 0; transition: opacity .4s ease;
+  }
+  #caption.show { opacity: 1; }
+  #caption.confirm { color: var(--lilac); text-shadow: 0 0 10px rgba(123,75,214,.9); }
+
+  /* demo controls (hidden in ?transparent mode) */
+  #demo {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+  }
+  #demo button {
+    font: inherit; font-size: 12px; letter-spacing: .08em; padding: 8px 14px; cursor: pointer;
+    color: #cfe9df; background: rgba(11,61,58,.35); border: 1px solid rgba(61,255,168,.25);
+    border-radius: 999px; transition: all .2s;
+  }
+  #demo button:hover { border-color: var(--emerald); }
+  #demo button.on { background: rgba(31,174,122,.35); border-color: var(--emerald); color: #fff; }
+  #hint { position: fixed; bottom: 8px; width: 100%; text-align: center; font-size: 11px; opacity: .4; }
+  body.transparent #hint { display: none; }
+</style>
+</head>
+<body>
+<div id="orb-wrap">
+  <canvas id="orb"></canvas>
+  <div id="label">Loki · idle</div>
+  <div id="caption"></div>
+</div>
+
+<div id="demo"></div>
+<div id="hint">Keys 1–7 switch state · add ?transparent for the desktop overlay · ?size=200</div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  if (params.has('transparent')) document.body.classList.add('transparent');
+  const SIZE = Math.max(120, Math.min(600, +params.get('size') || 220));
+
+  // ---------- palette ----------
+  const C = {
+    jade: [31,174,122], emerald: [61,255,168], violet: [123,75,214],
+    lilac: [201,166,255], core: [216,255,106], teal: [11,61,58], red: [255,70,120]
+  };
+  const mix = (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+  const rgba = (c, a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+
+  // ---------- canvas ----------
+  const cv = document.getElementById('orb');
+  const ctx = cv.getContext('2d');
+  const PAD = 1.35;                       // room for glow / expansion
+  const W = Math.round(SIZE * PAD), H = W;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = W * dpr; cv.height = H * dpr;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.scale(dpr, dpr);
+  const CX = W / 2, CY = H / 2, R = SIZE * 0.42;
+
+  // ---------- particles: shell + inner cloud ----------
+  const N_SHELL = 300, N_INNER = 140;
+  const pts = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < N_SHELL; i++) {
+    const y = 1 - (i / (N_SHELL - 1)) * 2, r = Math.sqrt(1 - y*y), th = golden * i;
+    const j = 0.9 + Math.random() * 0.14;
+    pts.push({ x: Math.cos(th)*r*j, y: y*j, z: Math.sin(th)*r*j, hue: Math.random(), ph: Math.random()*6.28, s: 0.35+Math.random()*0.6 });
+  }
+  for (let i = 0; i < N_INNER; i++) {
+    const u = Math.random(), v = Math.random(), rr = Math.pow(Math.random(), 0.6) * 0.82;
+    const th = 2*Math.PI*u, ph = Math.acos(2*v-1);
+    pts.push({ x: rr*Math.sin(ph)*Math.cos(th), y: rr*Math.cos(ph), z: rr*Math.sin(ph)*Math.sin(th), hue: Math.random(), ph: Math.random()*6.28, s: 0.25+Math.random()*0.5 });
+  }
+
+  // ---------- edges: nearest neighbours (static, sphere rotates rigidly) ----------
+  const edges = [];
+  const MAXD = 0.34, K = 4;
+  for (let i = 0; i < pts.length; i++) {
+    const d = [];
+    for (let j = i + 1; j < pts.length; j++) {
+      const dx = pts[i].x-pts[j].x, dy = pts[i].y-pts[j].y, dz = pts[i].z-pts[j].z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < MAXD) d.push([j, dist]);
+    }
+    d.sort((a, b) => a[1] - b[1]);
+    for (const [j, dist] of d.slice(0, K)) edges.push({ a: i, b: j, d: dist, f: Math.random()*6.28 });
+  }
+
+  // ---------- state machine ----------
+  const STATES = {
+    idle:      { spin: 0.10, scale: 1.00, flick: 0.0, glow: 0.55, tint: C.jade,    label: 'idle' },
+    listening: { spin: 0.18, scale: 1.12, flick: 0.0, glow: 0.85, tint: C.emerald, label: 'listening' },
+    thinking:  { spin: 0.65, scale: 0.96, flick: 1.0, glow: 0.80, tint: C.violet,  label: 'thinking' },
+    acting:    { spin: 0.30, scale: 1.04, flick: 0.2, glow: 0.95, tint: C.core,    label: 'acting' },
+    speaking:  { spin: 0.20, scale: 1.06, flick: 0.0, glow: 0.90, tint: C.emerald, label: 'speaking' },
+    confirm:   { spin: 0.08, scale: 1.00, flick: 0.0, glow: 0.80, tint: C.lilac,   label: 'awaiting yes' },
+    error:     { spin: 0.05, scale: 0.94, flick: 0.5, glow: 0.70, tint: C.red,     label: 'error' },
+  };
+  let state = 'idle';
+  const cur = { spin: .1, scale: 1, flick: 0, glow: .55, tint: C.jade.slice() };
+  let errorT = 0;
+
+  const labelEl = document.getElementById('label');
+  const capEl = document.getElementById('caption');
+  let capTimer;
+  function caption(text, ms = 3500, confirm = false) {
+    capEl.textContent = text || '';
+    capEl.classList.toggle('confirm', confirm);
+    capEl.classList.toggle('show', !!text);
+    clearTimeout(capTimer);
+    if (text && ms) capTimer = setTimeout(() => capEl.classList.remove('show'), ms);
+  }
+  function setState(s, text) {
+    if (!STATES[s]) return;
+    state = s; labelEl.textContent = 'Loki · ' + STATES[s].label;
+    if (s === 'error') errorT = 1;
+    if (text !== undefined) caption(text, s === 'confirm' ? 0 : 3500, s === 'confirm');
+    document.querySelectorAll('#demo button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+  }
+
+  // ---------- audio level (simulated; real level comes from loki-server) ----------
+  let level = 0, extLevel = null;
+  function simLevel(t) {
+    if (state === 'speaking') return 0.35 + 0.35*Math.abs(Math.sin(t*9)) * (0.5+0.5*Math.sin(t*2.3)) + Math.random()*0.15;
+    if (state === 'listening') return 0.15 + 0.25*Math.abs(Math.sin(t*5.5 + Math.sin(t*1.7))) + Math.random()*0.1;
+    return 0;
+  }
+
+  // ---------- pulses travelling along edges (acting) ----------
+  const pulses = [];
+  function spawnPulse() { pulses.push({ e: edges[(Math.random()*edges.length)|0], t: 0, v: 1.2 + Math.random()*1.5 }); }
+
+  // ---------- render loop ----------
+  let rotY = 0, rotX = 0.35, last = performance.now();
+  const proj = new Array(pts.length);
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const t = now / 1000;
+    const tgt = STATES[state];
+    const k = 1 - Math.pow(0.02, dt);              // smooth easing
+    cur.spin += (tgt.spin - cur.spin) * k;
+    cur.scale += (tgt.scale - cur.scale) * k;
+    cur.flick += (tgt.flick - cur.flick) * k;
+    cur.glow += (tgt.glow - cur.glow) * k;
+    cur.tint = mix(cur.tint, tgt.tint, k);
+    errorT = Math.max(0, errorT - dt * 1.5);
+
+    const raw = extLevel !== null ? extLevel : simLevel(t);
+    level += (raw - level) * Math.min(1, dt * 14);
+
+    rotY += cur.spin * dt * 2.2;
+    rotX = 0.35 + Math.sin(t * 0.21) * 0.12;
+    const breath = 1 + Math.sin(t * 1.3) * 0.018;
+    const scale = R * cur.scale * breath * (1 + level * 0.16);
+
+    const cy = Math.cos(rotY), sy = Math.sin(rotY), cx = Math.cos(rotX), sx = Math.sin(rotX);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const wob = 1 + Math.sin(t*1.1 + p.ph) * 0.02;
+      let x = p.x*wob, y = p.y*wob, z = p.z*wob;
+      let x1 = x*cy - z*sy, z1 = x*sy + z*cy;
+      let y1 = y*cx - z1*sx, z2 = y*sx + z1*cx;
+      const persp = 2.6 / (2.6 - z2);
+      proj[i] = { x: CX + x1*scale*persp, y: CY + y1*scale*persp, z: z2, p: persp };
+    }
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // outer halo
+    const halo = ctx.createRadialGradient(CX, CY, scale*0.2, CX, CY, scale*1.35);
+    halo.addColorStop(0, rgba(cur.tint, 0.10 * cur.glow));
+    halo.addColorStop(0.55, rgba(C.violet, 0.05 * cur.glow));
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo; ctx.fillRect(0, 0, W, H);
+
+    // edges
+    ctx.lineWidth = 0.7;
+    for (const e of edges) {
+      const a = proj[e.a], b = proj[e.b];
+      const depth = ((a.z + b.z) / 2 + 1) / 2;         // 0 back .. 1 front
+      let alpha = (0.08 + depth * 0.45) * (1 - e.d / MAXD * 0.6);
+      if (cur.flick > 0.01) alpha *= 1 - cur.flick*0.6 + cur.flick*0.9*Math.max(0, Math.sin(t*14 + e.f*3));
+      const col = mix(mix(C.jade, C.violet, (Math.sin(e.f + t*0.4)+1)/2 * 0.7), cur.tint, 0.35);
+      ctx.strokeStyle = rgba(col, alpha);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    // dots
+    for (let i = 0; i < pts.length; i++) {
+      const q = proj[i], p = pts[i];
+      const depth = (q.z + 1) / 2;
+      const tw = 0.7 + 0.3*Math.sin(t*2.2 + p.ph*3);
+      const base = p.hue < 0.55 ? mix(C.emerald, C.jade, p.hue/0.55) : mix(C.violet, C.lilac, (p.hue-0.55)/0.45);
+      const col = mix(base, cur.tint, 0.3);
+      const r = p.s * q.p * (0.8 + depth*0.9) * (SIZE/220);
+      const a = (0.25 + depth*0.75) * tw;
+      ctx.fillStyle = rgba(col, a * 0.12);
+      ctx.beginPath(); ctx.arc(q.x, q.y, r*2.4, 0, 6.283); ctx.fill();
+      ctx.fillStyle = rgba(mix(col, [255,255,255], 0.35), a);
+      ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 6.283); ctx.fill();
+    }
+
+    // acting pulses
+    if (state === 'acting' && Math.random() < dt * 22) spawnPulse();
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const pl = pulses[i]; pl.t += dt * pl.v;
+      if (pl.t >= 1) { pulses.splice(i, 1); continue; }
+      const a = proj[pl.e.a], b = proj[pl.e.b];
+      const x = a.x + (b.x - a.x)*pl.t, y = a.y + (b.y - a.y)*pl.t;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, 7 * SIZE/220);
+      g.addColorStop(0, rgba(C.core, 0.95)); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 7 * SIZE/220, 0, 6.283); ctx.fill();
+    }
+
+    // core (Yggdrasil heart)
+    const coreR = scale * (0.30 + level*0.18 + Math.sin(t*2)*0.015);
+    const core = ctx.createRadialGradient(CX, CY, 0, CX, CY, coreR);
+    core.addColorStop(0, rgba(C.core, 0.55 * cur.glow));
+    core.addColorStop(0.35, rgba(mix(C.emerald, cur.tint, .4), 0.22 * cur.glow));
+    core.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(CX, CY, coreR, 0, 6.283); ctx.fill();
+
+    // confirm ring
+    if (state === 'confirm') {
+      const pr = scale * (1.12 + 0.04*Math.sin(t*3));
+      ctx.lineWidth = 1.4; ctx.strokeStyle = rgba(C.lilac, 0.45 + 0.25*Math.sin(t*3));
+      ctx.beginPath(); ctx.arc(CX, CY, pr, 0, 6.283); ctx.stroke();
+    }
+    // error flash
+    if (errorT > 0) {
+      ctx.fillStyle = rgba(C.red, errorT * 0.18);
+      ctx.beginPath(); ctx.arc(CX, CY, scale*1.2, 0, 6.283); ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- demo controls ----------
+  const DEMO = [
+    ['idle', ''], ['listening', 'Hey Loki… open Spotify and play my focus playlist'],
+    ['thinking', 'Thinking…'], ['acting', 'Opening Spotify → Library → Focus'],
+    ['speaking', 'Done. Focus playlist is playing.'], ['confirm', 'Shall I send this email to Ravi? Say "yes".'],
+    ['error', 'I couldn\'t find that window.'],
+  ];
+  const demo = document.getElementById('demo');
+  DEMO.forEach(([s, text], i) => {
+    const b = document.createElement('button');
+    b.textContent = `${i+1} · ${s}`; b.dataset.s = s;
+    b.onclick = () => setState(s, text);
+    demo.appendChild(b);
+  });
+  addEventListener('keydown', e => { const i = +e.key - 1; if (DEMO[i]) setState(...DEMO[i]); });
+  setState('idle');
+
+  // ---------- live hook: loki-server WebSocket (ws://127.0.0.1:7878/ui?token=...) ----------
+  // Events: {type:"state", state:"listening", text?:"..."} | {type:"level", value:0..1} | {type:"caption", text}
+  const wsUrl = params.get('ws');
+  if (wsUrl) {
+    const connect = () => {
+      const ws = new WebSocket(wsUrl);
+      ws.onmessage = m => {
+        let ev; try { ev = JSON.parse(m.data); } catch { return; }
+        if (ev.type === 'state') setState(ev.state, ev.text);
+        else if (ev.type === 'level') extLevel = Math.max(0, Math.min(1, ev.value));
+        else if (ev.type === 'caption') caption(ev.text);
+      };
+      ws.onclose = () => { extLevel = null; setTimeout(connect, 1500); };
+    };
+    connect();
+  }
+  window.loki = { setState, caption, setLevel: v => extLevel = v };
+})();
+</script>
+</body>
+</html>

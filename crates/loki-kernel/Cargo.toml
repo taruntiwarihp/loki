@@ -1,0 +1,13 @@
+[package]
+name = "loki-kernel"
+description = "Loki Safe Action Kernel: deterministic policy and single-use, action-bound approvals"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+loki-core.workspace = true
+loki-registry.workspace = true
+rusqlite.workspace = true
+serde.workspace = true

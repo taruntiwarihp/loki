@@ -1,0 +1,4 @@
+# The sherpa-onnx engine ships as a static /MT library; link the C runtime
+# statically everywhere so the CRTs match (and loki.exe needs no VC++ DLLs).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

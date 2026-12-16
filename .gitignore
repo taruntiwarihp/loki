@@ -1,0 +1,21 @@
+# build output
+/target
+
+# runtime data (lives in ~/.loki, never in the repo)
+*.jsonl
+*.db
+*.db-wal
+*.db-shm
+*.wav
+.loki/
+
+# secrets / local env
+.env
+.env.*
+
+# assistant / editor local files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.vscode/
+.idea/

@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/loki-core",
+    "crates/loki-trace",
+    "crates/loki-llm",
+    "crates/loki-registry",
+    "crates/loki-sim",
+    "crates/loki-kernel",
+    "crates/loki-workflow",
+    "crates/loki-ears",
+    "crates/loki-mouth",
+    "apps/loki-cli",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[workspace.dependencies]
+loki-core = { path = "crates/loki-core" }
+loki-trace = { path = "crates/loki-trace" }
+loki-llm = { path = "crates/loki-llm" }
+loki-registry = { path = "crates/loki-registry" }
+loki-sim = { path = "crates/loki-sim" }
+loki-kernel = { path = "crates/loki-kernel" }
+loki-workflow = { path = "crates/loki-workflow" }
+loki-ears = { path = "crates/loki-ears" }
+loki-mouth = { path = "crates/loki-mouth" }
+cpal = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# No link mode here: static by default; `--features gpu` (loki-cli) switches
+# the whole build to the shared CUDA engine.
+sherpa-onnx = { version = "2.0.4", default-features = false }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+anyhow = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+dirs = "5"
+futures = "0.3"
+regex = "1"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync"] }
+tokio-stream = "0.1"
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

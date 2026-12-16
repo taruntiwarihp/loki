@@ -1,0 +1,33 @@
+[package]
+name = "loki-cli"
+description = "Loki command line: ask, voice, task, trace, sim, config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "loki"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+clap.workspace = true
+futures.workspace = true
+loki-core.workspace = true
+loki-ears.workspace = true
+loki-kernel.workspace = true
+loki-llm.workspace = true
+loki-mouth.workspace = true
+loki-registry.workspace = true
+loki-sim.workspace = true
+loki-trace.workspace = true
+loki-workflow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[features]
+# Speak on the GPU. Build with scripts/build-gpu.ps1.
+gpu = ["loki-mouth/gpu"]

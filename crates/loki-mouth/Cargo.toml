@@ -1,0 +1,17 @@
+[package]
+name = "loki-mouth"
+description = "Loki mouth: streaming Kokoro TTS, audio output, barge-in stop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+cpal.workspace = true
+loki-core.workspace = true
+sherpa-onnx.workspace = true
+
+[features]
+# Run Kokoro on the NVIDIA GPU (links the shared CUDA engine; see scripts/build-gpu.ps1).
+gpu = ["sherpa-onnx/shared"]
