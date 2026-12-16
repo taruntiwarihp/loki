@@ -1,22 +1,27 @@
 # LOKI
 
-**A voice-first AI for your laptop, written in Rust.**
-Say *"Hey Loki"*, ask or command, and Loki answers out loud. It is built to do
-real tasks on your computer, with a safety kernel that asks you before
-anything risky.
+An open-source voice assistant for your laptop, written in Rust.
 
-- **Local ears and voice.** The wake word, speech-to-text and voice all run on
-  your machine. Nothing is sent to the cloud to hear or speak.
-- **One LLM API.** Claude CLI for development, OpenRouter for production.
-  The model is swappable behind one `Provider` trait.
-- **Safe by construction.** The model proposes and code decides. Risk levels
-  are fixed in code, approvals are bound to the exact action, and every step
-  is durable and traced.
-- **Fast.** From the end of your question to Loki's voice: **1.05 s** on an
-  RTX 3050 Laptop GPU, **1.53 s** on the CPU alone.
+You say "Hey Loki", ask a question or give a command, and it answers out
+loud. The goal is an assistant that can actually do things on the computer
+(open apps, type, click, read the screen) without ever doing something risky
+behind your back.
 
-> Status: early. Phases 0–2 of 10 are done. See the [roadmap](#roadmap) and
-> the full [plan](docs/PLAN.md).
+What makes it different:
+
+- The wake word, speech recognition and voice all run locally. Nothing goes
+  to the cloud just to hear you or talk back.
+- It needs exactly one LLM API. OpenRouter in production, a CLI backend
+  while developing. Swapping models is a config change.
+- The model only suggests actions. Plain Rust code decides what is allowed.
+  Risk levels are fixed in code, approvals are tied to the exact action, and
+  every step is saved and traced.
+- It has to feel fast. Right now it's about 1 second from the end of your
+  question to the start of the answer on an RTX 3050 laptop, and about 1.5 s
+  on CPU only.
+
+It's early: phases 0–2 of 10 are done. The roadmap is below and the full
+plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ---
 
@@ -31,6 +36,8 @@ anything risky.
 - [Benchmarks](#benchmarks)
 - [Roadmap](#roadmap)
 - [Configuration](#configuration)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Status
 
@@ -75,7 +82,7 @@ This runs Kokoro on CUDA. It needs the NVIDIA driver and the CUDA 12 toolkit.
 ### Other commands
 
 ```powershell
-& $loki ask "hi"                         # streamed LLM reply (Claude CLI by default)
+& $loki ask "hi"                         # streamed LLM reply (default dev backend)
 & $loki ask -p fake "hi"                 # offline fake provider
 
 & $loki task demo                        # durable task; asks before the risky step
@@ -187,3 +194,27 @@ Naming: Loki's helper agents are called **nano bots**.
 
 API keys are only read from the environment (`OPENROUTER_API_KEY`), never
 from config files or logs.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+```powershell
+cargo fmt --all
+cargo test --workspace
+```
+
+New actions go in as registry capabilities with a fixed risk level and a
+verifier. Anything that touches the outside world must say how it reconciles
+after a crash. Please keep that bar.
+
+## License
+
+Dual-licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. Speech models are downloaded separately and keep their own
+licenses (sherpa-onnx and Kokoro: Apache-2.0; NeMo models: see their model
+cards).

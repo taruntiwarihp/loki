@@ -13,9 +13,6 @@
 .env
 .env.*
 
-# assistant / editor local files
-.claude/
-CLAUDE.md
-CLAUDE.local.md
+# editor files
 .vscode/
 .idea/
