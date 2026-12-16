@@ -17,16 +17,20 @@ chrono.workspace = true
 clap.workspace = true
 futures.workspace = true
 loki-core.workspace = true
+loki-brain.workspace = true
 loki-ears.workspace = true
+loki-hands.workspace = true
 loki-kernel.workspace = true
 loki-llm.workspace = true
 loki-mouth.workspace = true
+loki-orb.workspace = true
+loki-overlay.workspace = true
 loki-registry.workspace = true
 loki-sim.workspace = true
 loki-trace.workspace = true
 loki-workflow.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 
 [features]
 # Speak on the GPU. Build with scripts/build-gpu.ps1.

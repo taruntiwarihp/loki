@@ -50,6 +50,52 @@
   #demo button.on { background: rgba(31,174,122,.35); border-color: var(--emerald); color: #fff; }
   #hint { position: fixed; bottom: 8px; width: 100%; text-align: center; font-size: 11px; opacity: .4; }
   body.transparent #hint { display: none; }
+  /* live panel (shown when connected to Loki) */
+  #panel { display: none; }
+  body.live #demo, body.live #hint { display: none; }
+  body.live #panel {
+    display: flex; flex-direction: column; gap: 10px; position: fixed; left: 50%; transform: translateX(-50%);
+    top: calc(var(--orb) + 70px); width: min(480px, 94vw);
+  }
+  .card {
+    background: rgba(5,22,20,.72); border: 1px solid rgba(61,255,168,.18); border-radius: 14px;
+    padding: 12px 14px; backdrop-filter: blur(6px);
+  }
+  .card[hidden] { display: none; }
+  #task h3, #ask h3 { font-size: 11px; letter-spacing: .22em; text-transform: uppercase; font-weight: 600; color: var(--emerald); opacity: .8; margin-bottom: 8px; }
+  #task-title { font-size: 14px; color: #e6fff4; margin-bottom: 6px; }
+  #steps { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  #steps li { display: flex; gap: 8px; align-items: baseline; opacity: .9; }
+  #steps li .ic { width: 16px; text-align: center; flex: none; }
+  #steps li.running .ic { color: var(--core); animation: blink 1s infinite; }
+  #steps li.done .ic { color: var(--emerald); }
+  #steps li.unverified .ic { color: #ffd36a; }
+  #steps li.failed .ic { color: #ff6b6b; }
+  #steps li.waiting .ic { color: var(--lilac); }
+  #steps li.pending { opacity: .5; }
+  #steps li.skipped { opacity: .4; text-decoration: line-through; }
+  @keyframes blink { 50% { opacity: .3; } }
+  #ask { border-color: rgba(201,166,255,.55); box-shadow: 0 0 24px rgba(123,75,214,.35); }
+  #ask h3 { color: var(--lilac); }
+  #ask-preview { font-family: Consolas, monospace; font-size: 13px; color: #fff; word-break: break-word; margin-bottom: 10px; }
+  #ask-row { display: flex; gap: 8px; align-items: center; }
+  #ask-row button { flex: 1; }
+  #ask-time { font-size: 11px; opacity: .6; min-width: 40px; text-align: right; }
+  button.big {
+    font: inherit; font-size: 13px; padding: 9px 14px; cursor: pointer; border-radius: 10px;
+    color: #e6fff4; background: rgba(11,61,58,.5); border: 1px solid rgba(61,255,168,.3);
+  }
+  button.big:hover { border-color: var(--emerald); }
+  button.yes { background: rgba(31,174,122,.45); border-color: var(--emerald); }
+  button.no { background: rgba(80,20,30,.45); border-color: #ff6b6b; }
+  #cmd { display: flex; gap: 8px; }
+  #cmd input {
+    flex: 1; font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 10px; outline: none;
+    color: #e6fff4; background: rgba(5,22,20,.72); border: 1px solid rgba(61,255,168,.22);
+  }
+  #cmd input:focus { border-color: var(--emerald); }
+  #stop { background: rgba(80,20,30,.45); border-color: rgba(255,107,107,.6); }
+  #conn { font-size: 11px; opacity: .5; text-align: center; }
 </style>
 </head>
 <body>
@@ -60,6 +106,27 @@
 </div>
 
 <div id="demo"></div>
+<div id="panel">
+  <div id="ask" class="card" hidden>
+    <h3>Needs your OK</h3>
+    <div id="ask-preview"></div>
+    <div id="ask-row">
+      <button class="big yes" id="ask-yes">Yes, do it</button>
+      <button class="big no" id="ask-no">No</button>
+      <span id="ask-time"></span>
+    </div>
+  </div>
+  <div id="task" class="card" hidden>
+    <h3>Nano bots at work</h3>
+    <div id="task-title"></div>
+    <ul id="steps"></ul>
+  </div>
+  <form id="cmd" autocomplete="off">
+    <input id="cmd-in" placeholder="Say &quot;Hey Loki&quot; or type a command…">
+    <button class="big" type="button" id="stop" title="Stop everything (Esc)">Stop</button>
+  </form>
+  <div id="conn">connecting…</div>
+</div>
 <div id="hint">Keys 1–7 switch state · add ?transparent for the desktop overlay · ?size=200</div>
 
 <script>
@@ -84,6 +151,7 @@
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   cv.width = W * dpr; cv.height = H * dpr;
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  document.documentElement.style.setProperty('--orb', H + 'px');
   ctx.scale(dpr, dpr);
   const CX = W / 2, CY = H / 2, R = SIZE * 0.42;
 
@@ -286,19 +354,63 @@
   addEventListener('keydown', e => { const i = +e.key - 1; if (DEMO[i]) setState(...DEMO[i]); });
   setState('idle');
 
-  // ---------- live hook: loki-server WebSocket (ws://127.0.0.1:7878/ui?token=...) ----------
-  // Events: {type:"state", state:"listening", text?:"..."} | {type:"level", value:0..1} | {type:"caption", text}
-  const wsUrl = params.get('ws');
+  // ---------- live hook: loki-orb server ----------
+  // Served by Loki at /?t=TOKEN → connects to ws://host/ui?token=TOKEN.
+  // ?ws=URL still works for testing against another server.
+  const token = params.get('t');
+  const wsUrl = params.get('ws') || (token ? `ws://${location.host}/ui?token=${encodeURIComponent(token)}` : null);
+  let sock = null;
+  const send = o => { if (sock && sock.readyState === 1) sock.send(JSON.stringify(o)); };
+  const $ = id => document.getElementById(id);
+  const ICON = { pending: '·', running: '◌', done: '✓', unverified: '?', failed: '✕', skipped: '–', waiting: '⏸', cancelled: '–' };
+  let askNonce = null, askTimer = null;
+  function showTask(ev) {
+    $('task').hidden = false;
+    $('task-title').textContent = ev.title;
+    $('steps').innerHTML = '';
+    for (const st of ev.steps) {
+      const li = document.createElement('li');
+      li.className = st.status;
+      li.innerHTML = `<span class="ic">${ICON[st.status] || '·'}</span><span></span>`;
+      li.lastChild.textContent = st.label;
+      $('steps').appendChild(li);
+    }
+  }
+  function showAsk(ev) {
+    askNonce = ev.nonce;
+    $('ask-preview').textContent = ev.preview;
+    $('ask').hidden = false;
+    let left = ev.expires_in || 60;
+    clearInterval(askTimer);
+    const tick = () => { $('ask-time').textContent = left + 's'; if (left-- <= 0) clearInterval(askTimer); };
+    tick(); askTimer = setInterval(tick, 1000);
+  }
+  function hideAsk() { askNonce = null; $('ask').hidden = true; clearInterval(askTimer); }
+  const answer = yes => { if (askNonce) send({ type: 'approve', nonce: askNonce, answer: yes ? 'yes' : 'no' }); };
+  $('ask-yes').onclick = () => answer(true);
+  $('ask-no').onclick = () => answer(false);
+  $('stop').onclick = () => send({ type: 'stop' });
+  $('cmd').onsubmit = e => {
+    e.preventDefault();
+    const t = $('cmd-in').value.trim();
+    if (t) { send({ type: 'say', text: t }); $('cmd-in').value = ''; }
+  };
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('live')) send({ type: 'stop' }); });
   if (wsUrl) {
+    document.body.classList.add('live');
     const connect = () => {
-      const ws = new WebSocket(wsUrl);
+      const ws = sock = new WebSocket(wsUrl);
+      ws.onopen = () => { $('conn').textContent = 'connected · Esc = stop'; };
       ws.onmessage = m => {
         let ev; try { ev = JSON.parse(m.data); } catch { return; }
         if (ev.type === 'state') setState(ev.state, ev.text);
-        else if (ev.type === 'level') extLevel = Math.max(0, Math.min(1, ev.value));
-        else if (ev.type === 'caption') caption(ev.text);
+        else if (ev.type === 'level') extLevel = ev.value == null ? null : Math.max(0, Math.min(1, ev.value));
+        else if (ev.type === 'caption') caption(ev.text, 6000);
+        else if (ev.type === 'task') showTask(ev);
+        else if (ev.type === 'approval') showAsk(ev);
+        else if (ev.type === 'approval_done' && ev.nonce === askNonce) hideAsk();
       };
-      ws.onclose = () => { extLevel = null; setTimeout(connect, 1500); };
+      ws.onclose = () => { extLevel = null; $('conn').textContent = 'Loki is not running · retrying…'; setTimeout(connect, 1500); };
     };
     connect();
   }

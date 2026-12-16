@@ -1,0 +1,21 @@
+[package]
+name = "loki-brain"
+description = "Loki brain: command grammar, LLM planner, judge (honest spoken reports), one-shot repair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+loki-core.workspace = true
+loki-llm.workspace = true
+loki-registry.workspace = true
+loki-workflow.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+loki-hands.workspace = true
+tokio.workspace = true

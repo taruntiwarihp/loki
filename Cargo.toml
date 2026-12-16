@@ -10,6 +10,10 @@ members = [
     "crates/loki-workflow",
     "crates/loki-ears",
     "crates/loki-mouth",
+    "crates/loki-hands",
+    "crates/loki-brain",
+    "crates/loki-orb",
+    "crates/loki-overlay",
     "apps/loki-cli",
 ]
 
@@ -29,6 +33,11 @@ loki-kernel = { path = "crates/loki-kernel" }
 loki-workflow = { path = "crates/loki-workflow" }
 loki-ears = { path = "crates/loki-ears" }
 loki-mouth = { path = "crates/loki-mouth" }
+loki-hands = { path = "crates/loki-hands" }
+loki-brain = { path = "crates/loki-brain" }
+loki-orb = { path = "crates/loki-orb" }
+loki-overlay = { path = "crates/loki-overlay" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
 cpal = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # No link mode here: static by default; `--features gpu` (loki-cli) switches

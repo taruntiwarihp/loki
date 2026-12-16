@@ -20,7 +20,8 @@ What makes it different:
   question to the start of the answer on an RTX 3050 laptop, and about 1.5 s
   on CPU only.
 
-It's early: phases 0–2 of 10 are done. The roadmap is below and the full
+It's early: phases 0–5 of 10 are done. It can open apps, type, click and
+read the screen, and it asks before anything risky. The roadmap is below and the full
 plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ---
@@ -30,6 +31,8 @@ plan is in [docs/PLAN.md](docs/PLAN.md).
 - [Status](#status)
 - [Quick start](#quick-start)
 - [Voice](#voice)
+- [Hands](#hands)
+- [The orb](#the-orb)
 - [Safety model](#safety-model)
 - [Architecture](#architecture)
 - [Crates](#crates)
@@ -46,11 +49,12 @@ plan is in [docs/PLAN.md](docs/PLAN.md).
 | 0 | Skeleton: workspace, event bus, config, flight recorder, streaming LLM layer, CLI | ✅ |
 | 1 | Safety foundation: capability registry, safety kernel, durable workflow, simulated tools, replay | ✅ |
 | 2 | Mouth + ears: "Hey Loki", streaming STT, Kokoro voice (CPU or CUDA), instant answers, spoken yes/no | ✅ |
-| 3 | Eyes + hands: UI Automation, OCR, keyboard/mouse, all as verified capabilities | 🔨 next |
-| 4 | Brain loop: planner, judge, self-correction | ⏳ |
-| 5 | Loki Orb UI: WebSocket API, approval card, Stop | ⏳ |
+| 3 | Eyes + hands: UI Automation, OCR, keyboard/mouse, all as verified capabilities | ✅ |
+| 4 | Brain loop: command grammar, LLM planner, honest spoken reports, one repair try | ✅ |
+| 5 | Loki Orb: transparent always-on-top overlay, approval panel, Stop | ✅ |
+| 6 | Memory + skills | 🔨 next |
 
-69 tests pass, including real process-kill tests: a crash mid-task never
+86 tests pass, including real process-kill tests: a crash mid-task never
 repeats a side effect.
 
 ## Quick start
@@ -67,8 +71,13 @@ cargo build --release           # CPU build (the speech engine library downloads
 $loki = ".\target\release\loki.exe"
 
 & $loki voice doctor            # checks models, microphone, speaker
-& $loki voice run               # say "Hey Loki, what time is it?"
+& $loki run                     # say "Hey Loki, open Notepad and type hello"
 ```
+
+`loki run` starts everything: the floating orb, the wake word, the voice,
+the hands and spoken approvals. Add `--panel` for a small window with
+Yes/No buttons, the task list and a box to type commands. `--no-mic` and
+`--mute` do what they say.
 
 ### GPU voice (optional, NVIDIA)
 
@@ -116,6 +125,49 @@ cargo test --workspace
 & $loki voice approve                    # demo task, approved by saying "yes"
 ```
 
+## Hands
+
+Everything Loki does on the desktop is a capability with a fixed risk
+level and its own check that it really worked.
+
+| Capability | Risk | How it's checked |
+|---|---|---|
+| `app.open` | R1 | The app's window shows up and comes to the front. Reuses an open window; Notepad gets a fresh tab. |
+| `window.focus` | R1 | It's the foreground window |
+| `keyboard.type` | R2 | The text is read back through UI Automation |
+| `keyboard.press` | R2 | Can't be read back, so it's reported as unconfirmed |
+| `ui.click` | R2 | Element found by name and invoked |
+| `screen.read` | R0 | UI Automation outline and document text, OCR fallback |
+| `screen.ocr` | R0 | Built-in Windows OCR, offline |
+| `window.close` | R3 | **Always asks first.** Checked by the window being gone. |
+
+Guards: it never types into terminals or password fields, never acts on its
+own window, and only opens apps from a fixed list.
+
+Commands like these work without any LLM:
+
+```
+open notepad and type buy milk and save it
+switch to chrome · press ctrl+t · click the file menu
+what's on my screen · read notepad · close notepad
+```
+
+Anything else goes to the LLM planner. Its plan is checked against the
+registry (unknown capabilities or extra arguments reject the whole plan)
+before anything runs.
+
+## The orb
+
+A small plexus orb drawn in Rust, sitting at the top centre of the screen
+above every app. It's transparent and click-through, never takes focus,
+and stays out of the taskbar and Alt+Tab. Its colour and motion follow
+what Loki is doing (listening, thinking, acting, speaking, waiting for
+your OK), and a short caption shows underneath.
+
+The optional panel (`--panel`) is a local web page served on
+`127.0.0.1:7878`, protected by a random per-run token. It shows the approval
+card, the steps as they run, a command box and a Stop button (Esc).
+
 ## Safety model
 
 | Rule | How |
@@ -152,9 +204,13 @@ cargo test --workspace
 | `loki-sim` | Simulated tools on a file-backed fake world, with crash injection |
 | `loki-ears` | Mic → wake word → streaming STT with endpointing and pre-roll |
 | `loki-mouth` | Kokoro TTS streamed to the speaker; tones; numbers → words; barge-in; CPU or CUDA |
-| `apps/loki-cli` | The `loki` binary: `ask · voice · task · trace · sim · config` |
+| `loki-hands` | Windows capabilities: apps, windows, keyboard, clicks, UI Automation, OCR |
+| `loki-brain` | Command grammar, LLM planner with registry validation, spoken judge, one repair try |
+| `loki-orb` | Local server for the panel: state, captions, task progress, approvals |
+| `loki-overlay` | The floating orb: software-rendered plexus in a layered, click-through window |
+| `apps/loki-cli` | The `loki` binary: `run · ask · voice · task · trace · sim · config` |
 
-The prototype orb UI lives in [`ui/loki-orb.html`](ui/loki-orb.html).
+The panel page lives in [`ui/loki-orb.html`](ui/loki-orb.html).
 
 ## Benchmarks
 
@@ -171,9 +227,9 @@ measured with `loki voice bench` on a Ryzen 7 4800H and an RTX 3050 Laptop
 
 | # | Phase | Done when |
 |---|---|---|
-| 3 | Eyes + Hands | "Open Notepad and type hello" works hands-free and is verified |
-| 4 | Brain loop | 20 everyday tasks pass, each reported honestly |
-| 5 | Loki Orb UI | The orb shows live states and Stop halts any task |
+| 3 ✅ | Eyes + Hands | "Open Notepad and type hello" works hands-free and is verified |
+| 4 ✅ | Brain loop | Direct commands plan instantly; results are reported honestly |
+| 5 ✅ | Loki Orb UI | The orb shows live states and Stop halts any task |
 | 6 | Memory + Skills | Deleting a memory removes it everywhere; learned skills replay with 0 LLM calls |
 | 7 | Power tools | Browser, MCP, research, scheduler, nano bots |
 | 8 | Voice ID + OpenRouter | Ignores the TV, works offline, model report |

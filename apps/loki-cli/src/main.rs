@@ -1,5 +1,6 @@
 //! `loki` command line.
 //!
+//!   loki run                      everything: voice, orb, hands, approvals
 //!   loki ask "hi"                 stream a reply (traced)
 //!   loki ask -p fake "hi"         offline provider
 //!   loki voice run | say | listen | bench | approve | doctor
@@ -8,6 +9,7 @@
 //!   loki sim outbox
 //!   loki config init | show | path
 
+mod live;
 mod tasks;
 mod voice;
 
@@ -30,6 +32,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Start Loki: wake word, orb, hands, spoken approvals.
+    Run(live::RunArgs),
     /// Ask Loki something and stream the answer.
     Ask {
         /// Provider override: claude_cli, openrouter or fake.
@@ -136,6 +140,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Trace { cmd: TraceCmd::Replay { id } } => tasks::replay(&id).await,
+        Cmd::Run(args) => live::run(args).await,
         Cmd::Voice { cmd } => voice::run(cmd).await,
         Cmd::Task { cmd } => tasks::run(cmd).await,
         Cmd::Sim { cmd } => tasks::sim(cmd),

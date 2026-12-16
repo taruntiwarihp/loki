@@ -219,7 +219,8 @@ impl Drop for Mouth {
     }
 }
 
-/// One utterance in flight.
+/// One utterance in flight. Clones control the same utterance.
+#[derive(Clone)]
 pub struct Speech {
     id: u64,
     cancel: Arc<AtomicBool>,

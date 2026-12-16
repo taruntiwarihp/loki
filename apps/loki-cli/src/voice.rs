@@ -96,7 +96,7 @@ pub async fn run(cmd: VoiceCmd) -> Result<ExitCode> {
     }
 }
 
-fn mouth(voice: Option<&str>) -> Result<Mouth> {
+pub(crate) fn mouth(voice: Option<&str>) -> Result<Mouth> {
     mouth_with(voice, None)
 }
 
@@ -138,7 +138,7 @@ fn doctor() -> Result<ExitCode> {
     Ok(if missing.is_empty() && kokoro.exists() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn wait_ready(ears: &Ears) -> Result<String> {
+pub(crate) fn wait_ready(ears: &Ears) -> Result<String> {
     match ears.events.recv_timeout(Duration::from_secs(10)) {
         Ok(EarEvent::Ready { source }) => Ok(source),
         other => Err(anyhow!("ears did not start: {other:?}")),
@@ -267,7 +267,7 @@ fn voice_loop(rt: tokio::runtime::Handle, provider: Option<String>) -> Result<Ex
     Ok(ExitCode::SUCCESS)
 }
 
-fn recorder(cfg: &Config) -> Result<Recorder> {
+pub(crate) fn recorder(cfg: &Config) -> Result<Recorder> {
     if cfg.trace.enabled {
         Recorder::new(&Config::trace_dir(), true, cfg.trace.raw_content)
     } else {
@@ -374,7 +374,7 @@ pub struct VoiceApprover {
 }
 
 /// Turn a preview like `sim.message.send to="Ravi" text="Hi"` into speech.
-fn speakable(preview: &str) -> String {
+pub(crate) fn speakable(preview: &str) -> String {
     preview.replace(['"', '_'], " ").replace('=', " ").replace("sim.", "").replace('.', " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
